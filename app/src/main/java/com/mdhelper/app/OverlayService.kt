@@ -73,6 +73,13 @@ class OverlayService : Service() {
             .setTargetLanguage(TranslateLanguage.VIETNAMESE)
             .build()
         translator = Translation.getClient(options)
+        translator.downloadModelIfNeeded()
+            .addOnSuccessListener {
+                Toast.makeText(this, "Từ điển Offline đã sẵn sàng!", Toast.LENGTH_SHORT).show()
+            }
+            .addOnFailureListener { e ->
+                Toast.makeText(this, "Chưa tải được từ điển: ${e.message}", Toast.LENGTH_LONG).show()
+            }
 
         try {
             createOverlayCanvas()
@@ -243,6 +250,10 @@ class OverlayService : Service() {
                                 .addOnSuccessListener { viText ->
                                     results.add(TranslatedBox(RectF(rect), viText))
                                 }
+                                .addOnFailureListener {
+                                    // Nếu chưa dịch được thì hiện tạm chữ gốc để biết OCR vẫn đang chạy
+                                    results.add(TranslatedBox(RectF(rect), "[Chưa dịch] $original"))
+                                }
                                 .addOnCompleteListener {
                                     remaining--
                                     if (remaining == 0) {
@@ -397,7 +408,6 @@ class TranslationOverlayView(context: Context) : View(context) {
             }
             if (currentLine.isNotEmpty()) lines.add(currentLine)
 
-            // Tự động giảm cỡ chữ nếu đoạn tiếng Việt dài hơn khung
             val lineHeight = textPaint.textSize * 1.15f
             var y = r.top + padding + textPaint.textSize * 0.85f
             for (line in lines) {
