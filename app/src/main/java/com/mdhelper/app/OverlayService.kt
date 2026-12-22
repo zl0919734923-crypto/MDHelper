@@ -240,19 +240,29 @@ class OverlayService : Service() {
                         }
                         lastDetectedText = signature
 
+                        val viewW = overlayCanvasView.width.toFloat().takeIf { it > 0 } ?: fullBitmap.width.toFloat()
+                        val viewH = overlayCanvasView.height.toFloat().takeIf { it > 0 } ?: fullBitmap.height.toFloat()
+                        val scaleX = viewW / fullBitmap.width.toFloat()
+                        val scaleY = viewH / fullBitmap.height.toFloat()
+
                         val results = mutableListOf<TranslatedBox>()
                         var remaining = blocks.size
 
                         for (block in blocks) {
                             val rect = block.boundingBox!!
+                            val scaledRect = RectF(
+                                rect.left * scaleX,
+                                rect.top * scaleY,
+                                rect.right * scaleX,
+                                rect.bottom * scaleY
+                            )
                             val original = block.text.replace("\n", " ").trim()
                             translator.translate(original)
                                 .addOnSuccessListener { viText ->
-                                    results.add(TranslatedBox(RectF(rect), viText))
+                                    results.add(TranslatedBox(scaledRect, viText))
                                 }
                                 .addOnFailureListener {
-                                    // Nếu chưa dịch được thì hiện tạm chữ gốc để biết OCR vẫn đang chạy
-                                    results.add(TranslatedBox(RectF(rect), "[Chưa dịch] $original"))
+                                    results.add(TranslatedBox(scaledRect, "[Chưa dịch] $original"))
                                 }
                                 .addOnCompleteListener {
                                     remaining--
@@ -287,9 +297,13 @@ class OverlayService : Service() {
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
-        )
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+        }
 
         overlayCanvasView = TranslationOverlayView(this)
         windowManager.addView(overlayCanvasView, params)
@@ -356,65 +370,3 @@ class OverlayService : Service() {
         translator.close()
         textRecognizer.close()
     }
-}
-
-data class TranslatedBox(val rect: RectF, val text: String)
-
-class TranslationOverlayView(context: Context) : View(context) {
-    private val boxes = mutableListOf<TranslatedBox>()
-
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E60F172A")
-        style = Paint.Style.FILL
-    }
-
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 26f
-    }
-
-    fun updateBoxes(newBoxes: List<TranslatedBox>) {
-        boxes.clear()
-        boxes.addAll(newBoxes)
-        invalidate()
-    }
-
-    fun clearBoxes() {
-        boxes.clear()
-        invalidate()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        for (box in boxes) {
-            val r = box.rect
-            canvas.drawRoundRect(r, 8f, 8f, bgPaint)
-
-            // Tự động xuống dòng vừa khít chiều rộng khung chữ gốc
-            val padding = 8f
-            val maxWidth = (r.width() - padding * 2).coerceAtLeast(40f)
-            val words = box.text.split(" ")
-            val lines = mutableListOf<String>()
-            var currentLine = ""
-
-            for (word in words) {
-                val test = if (currentLine.isEmpty()) word else "$currentLine $word"
-                if (textPaint.measureText(test) <= maxWidth) {
-                    currentLine = test
-                } else {
-                    if (currentLine.isNotEmpty()) lines.add(currentLine)
-                    currentLine = word
-                }
-            }
-            if (currentLine.isNotEmpty()) lines.add(currentLine)
-
-            val lineHeight = textPaint.textSize * 1.15f
-            var y = r.top + padding + textPaint.textSize * 0.85f
-            for (line in lines) {
-                if (y > r.bottom) break
-                canvas.drawText(line, r.left + padding, y, textPaint)
-                y += lineHeight
-            }
-        }
-    }
-}
