@@ -52,6 +52,7 @@ class OverlayService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var isPanelOpen = false
+    private var isUiCreated = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -66,11 +67,18 @@ class OverlayService : Service() {
             .build()
         translator = Translation.getClient(options)
 
-        createBubble()
-        createPanel()
+        try {
+            createBubble()
+            createPanel()
+            isUiCreated = true
+        } catch (e: Exception) {
+            Toast.makeText(this, "Lỗi tạo bong bóng: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundNotification()
+
         val resultCode = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
         val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent?.getParcelableExtra("DATA", Intent::class.java)
@@ -80,11 +88,22 @@ class OverlayService : Service() {
         }
 
         if (resultCode == Activity.RESULT_OK && data != null && mediaProjection == null) {
-            val mpManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjection = mpManager.getMediaProjection(resultCode, data)
-            setupVirtualDisplay()
+            try {
+                val mpManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                mediaProjection = mpManager.getMediaProjection(resultCode, data)
+                mediaProjection?.registerCallback(object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        virtualDisplay?.release()
+                        imageReader?.close()
+                        mediaProjection = null
+                    }
+                }, Handler(Looper.getMainLooper()))
+                setupVirtualDisplay()
+            } catch (e: Exception) {
+                Toast.makeText(this, "Chưa chụp màn hình được (vẫn gõ tay tìm bài được): ${e.message}", Toast.LENGTH_LONG).show()
+            }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startForegroundNotification() {
@@ -97,9 +116,13 @@ class OverlayService : Service() {
                 .setContentText("Chạm nút Y để quét tên thẻ bài trên màn hình")
                 .setSmallIcon(android.R.drawable.ic_menu_search)
                 .build()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-            } else {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                } else {
+                    startForeground(1, notification)
+                }
+            } catch (e: Exception) {
                 startForeground(1, notification)
             }
         }
@@ -122,7 +145,7 @@ class OverlayService : Service() {
     private fun captureAndRecognize() {
         val reader = imageReader
         if (reader == null) {
-            resultText.text = "Chưa có quyền chụp màn hình. Hãy khởi động lại app."
+            showPanelMessage("Chưa có quyền chụp màn hình. Bạn vẫn có thể gõ tên bài bên trên rồi bấm TÌM.")
             return
         }
 
@@ -181,6 +204,7 @@ class OverlayService : Service() {
     }
 
     private fun showPanelMessage(msg: String) {
+        if (!isUiCreated) return
         bubbleView.visibility = View.VISIBLE
         panelView.visibility = View.VISIBLE
         isPanelOpen = true
@@ -344,8 +368,10 @@ class OverlayService : Service() {
         virtualDisplay?.release()
         imageReader?.close()
         mediaProjection?.stop()
-        if (::bubbleView.isInitialized) windowManager.removeView(bubbleView)
-        if (::panelView.isInitialized) windowManager.removeView(panelView)
+        if (isUiCreated) {
+            windowManager.removeView(bubbleView)
+            windowManager.removeView(panelView)
+        }
         translator.close()
         textRecognizer.close()
     }
