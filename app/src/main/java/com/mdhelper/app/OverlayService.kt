@@ -370,3 +370,65 @@ class OverlayService : Service() {
         translator.close()
         textRecognizer.close()
     }
+}
+
+data class TranslatedBox(val rect: RectF, val text: String)
+
+class TranslationOverlayView(context: Context) : View(context) {
+    private val boxes = mutableListOf<TranslatedBox>()
+
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E60F172A")
+        style = Paint.Style.FILL
+    }
+
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 26f
+    }
+
+    fun updateBoxes(newBoxes: List<TranslatedBox>) {
+        boxes.clear()
+        boxes.addAll(newBoxes)
+        invalidate()
+    }
+
+    fun clearBoxes() {
+        boxes.clear()
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        for (box in boxes) {
+            val r = box.rect
+            canvas.drawRoundRect(r, 8f, 8f, bgPaint)
+
+            // Tự động xuống dòng vừa khít chiều rộng khung chữ gốc
+            val padding = 8f
+            val maxWidth = (r.width() - padding * 2).coerceAtLeast(40f)
+            val words = box.text.split(" ")
+            val lines = mutableListOf<String>()
+            var currentLine = ""
+
+            for (word in words) {
+                val test = if (currentLine.isEmpty()) word else "$currentLine $word"
+                if (textPaint.measureText(test) <= maxWidth) {
+                    currentLine = test
+                } else {
+                    if (currentLine.isNotEmpty()) lines.add(currentLine)
+                    currentLine = word
+                }
+            }
+            if (currentLine.isNotEmpty()) lines.add(currentLine)
+
+            val lineHeight = textPaint.textSize * 1.15f
+            var y = r.top + padding + textPaint.textSize * 0.85f
+            for (line in lines) {
+                if (y > r.bottom) break
+                canvas.drawText(line, r.left + padding, y, textPaint)
+                y += lineHeight
+            }
+        }
+    }
+}
